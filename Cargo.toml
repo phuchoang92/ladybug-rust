@@ -1,11 +1,11 @@
 [package]
 name = "lbug"
-version = "0.18.0"
+version = "0.18.2"
 description = "An in-process property graph database management system built for query speed and scalability"
 keywords = ["database", "graph", "ffi"]
 readme = "lbug-src/README.md"
 homepage = "https://ladybugdb.com/"
-repository = "https://github.com/LadybugDB/ladybug-rust"
+repository = "https://github.com/phuchoang92/ladybug-rust"
 license = "MIT"
 categories = ["database"]
 

@@ -91,11 +91,14 @@ fn manifest_dir() -> PathBuf {
     PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap())
 }
 
-fn static_lbug_file_name() -> &'static str {
-    if cfg!(windows) {
-        "lbug.lib"
-    } else {
-        "liblbug.a"
+fn prebuilt_lbug_file_name() -> &'static str {
+    match (link_mode(), cfg!(windows), cfg!(target_os = "macos")) {
+        ("static", true, _) => "lbug.lib",
+        ("static", false, _) => "liblbug.a",
+        ("dylib", true, _) => "lbug_shared.lib",
+        ("dylib", false, true) => "liblbug.dylib",
+        ("dylib", false, false) => "liblbug.so",
+        _ => unreachable!("unsupported Ladybug link mode"),
     }
 }
 
@@ -108,7 +111,7 @@ fn prebuilt_cache_key() -> String {
         "latest".to_string()
     };
 
-    source
+    format!("{source}-{}", link_mode())
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
@@ -161,9 +164,6 @@ fn try_download_prebuilt_lbug(manifest_dir: &Path) -> bool {
         println!("cargo:rerun-if-env-changed={var}");
     }
 
-    if link_mode() != "static" {
-        return false;
-    }
     if env::var("LBUG_BUILD_FROM_SOURCE").is_ok() || env::var("LBUG_RUST_BUILD_FROM_SOURCE").is_ok()
     {
         println!("cargo:warning=Skipping prebuilt liblbug because source build was requested");
@@ -171,7 +171,7 @@ fn try_download_prebuilt_lbug(manifest_dir: &Path) -> bool {
     }
 
     let lib_dir = prebuilt_lib_dir(manifest_dir);
-    let lib_path = lib_dir.join(static_lbug_file_name());
+    let lib_path = lib_dir.join(prebuilt_lbug_file_name());
     if lib_path.exists() {
         return true;
     }
@@ -184,6 +184,14 @@ fn try_download_prebuilt_lbug(manifest_dir: &Path) -> bool {
     let status = std::process::Command::new("sh")
         .arg(&script)
         .env("LBUG_TARGET_DIR", &lib_dir)
+        .env(
+            "LBUG_LIB_KIND",
+            if link_mode() == "dylib" {
+                "shared"
+            } else {
+                "static"
+            },
+        )
         .current_dir(manifest_dir)
         .status();
 
@@ -211,6 +219,9 @@ fn use_prebuilt_lbug(manifest_dir: &Path) -> Option<Vec<PathBuf>> {
 
     let lib_dir = prebuilt_lib_dir(manifest_dir);
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    if !cfg!(windows) && link_mode() == "dylib" {
+        println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
+    }
     println!("cargo:rerun-if-changed={}", lib_dir.display());
     emit_lbug_metadata(&prebuilt_source_desc(), &lib_dir);
     Some(vec![lib_dir])
@@ -385,7 +396,9 @@ fn main() {
         (env::var("LBUG_LIBRARY_DIR"), env::var("LBUG_INCLUDE_DIR"))
     {
         println!("cargo:rustc-link-search=native={lbug_lib_dir}");
-        println!("cargo:rustc-link-arg=-Wl,-rpath,{lbug_lib_dir}");
+        if !cfg!(windows) {
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{lbug_lib_dir}");
+        }
         emit_lbug_metadata("external", Path::new(&lbug_lib_dir));
         include_paths.push(Path::new(&lbug_include).to_path_buf());
     } else if let Some(prebuilt_include_paths) = use_prebuilt_lbug(&manifest_dir) {
